@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "MP Buscador",
+  "version": "1.0.0",
+  "description": "Extensão que pesquisa produtos em vários sites e retorna os preçoes e dados dos produto",
+  "action": {},
+  "permissions": [
+    "sidePanel",
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "index.html"
+  }
+}
