@@ -68,9 +68,9 @@ export default function App() {
             if (data.isSearching) setIsSearching(data.isSearching);
             if (data.searchHistory) setSearchHistory(data.searchHistory);
 
-            if ((data.searchResults && data.searchResults.length > 0) || data.isSearching) {
-                setView('results');
-            }
+            // if ((data.searchResults && data.searchResults.length > 0) || data.isSearching) {
+            //     setView('results');
+            // }
         });
 
         // Listen for updates

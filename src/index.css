@@ -1,34 +1,45 @@
 :root {
-  /* Core Brand Colors - Dark Blue Corporate */
+  /* Core Brand Colors - Vibrant Blue */
   --color-primary: #3B82F6;
-  --color-primary-dark: #1D4ED8;
+  --color-primary-dark: #2563EB;
   --color-primary-light: #60A5FA;
   --color-primary-lighter: #93C5FD;
   --color-primary-bg: rgba(59, 130, 246, 0.1);
   --color-primary-text: #FFFFFF;
 
-  /* Background - Deep Blue/Dark */
-  --color-bg: #0F172A;
-  --color-bg-elevated: #1E293B;
-  --color-bg-surface: #334155;
-  --color-bg-overlay: rgba(15, 23, 42, 0.95);
+  /* Background - Neutral Deep Dark (Zinc/Black) */
+  --color-bg: #09090b;
+  /* Zinc 950 - Deeper, less blue */
+  --color-bg-elevated: #18181b;
+  /* Zinc 900 */
+  --color-bg-surface: #27272a;
+  /* Zinc 800 */
+  --color-bg-overlay: rgba(9, 9, 11, 0.95);
 
   /* Accent Colors - Semantic */
-  --color-success: #22C55E;
-  --color-success-bg: rgba(34, 197, 94, 0.1);
+  --color-success: #10B981;
+  /* Emerald */
+  --color-success-bg: rgba(16, 185, 129, 0.1);
   --color-warning: #F59E0B;
+  /* Amber */
   --color-warning-bg: rgba(245, 158, 11, 0.1);
   --color-error: #EF4444;
+  /* Red */
   --color-error-bg: rgba(239, 68, 68, 0.1);
   --color-info: #3B82F6;
+  /* Blue */
 
-  --color-accent-highlight: #475569;
+  --color-accent-highlight: #52525b;
+  /* Zinc 600 */
 
   /* Text Colors - Dark Mode */
-  --color-text: #F8FAFC;
-  --color-text-secondary: #94A3B8;
-  --color-text-muted: #64748B;
-  --color-text-inverse: #0F172A;
+  --color-text: #f4f4f5;
+  /* Zinc 100 */
+  --color-text-secondary: #a1a1aa;
+  /* Zinc 400 */
+  --color-text-muted: #71717a;
+  /* Zinc 500 */
+  --color-text-inverse: #09090b;
 
   /* Borders & Dividers */
   --color-border: #334155;
@@ -102,13 +113,15 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #475569;
+  background: #52525b;
+  /* Zinc 600 */
   border-radius: 4px;
   transition: background var(--transition-fast);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #64748B;
+  background: #71717a;
+  /* Zinc 500 */
 }
 
 /* Utilities */

@@ -1,10 +1,15 @@
+import { useState } from "react";
 import { ResultGroup } from "./ResultGroup";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import PictureAsPdfIcon from '@mui/icons-material/PictureAsPdf';
+import TableViewIcon from '@mui/icons-material/TableView';
+import FilterAltIcon from '@mui/icons-material/FilterAlt';
 
 type Product = {
     title: string;
-    price: string | number; // Updated to allow numbers
+    price: string | number;
     currency: string;
     image: string;
     url: string;
@@ -20,152 +25,254 @@ interface ResultsViewProps {
 
 export function ResultsView({ results, onBack, query, statuses }: ResultsViewProps) {
     const hasResults = Object.keys(results).length > 0;
+    const totalResults = Object.values(results).reduce((acc, curr) => acc + curr.length, 0);
+    const [isExporting, setIsExporting] = useState(false);
 
     const exportToCSV = () => {
-        // Add BOM for correct Excel encoding
-        const BOM = '\uFEFF';
-        const headers = ["Título", "Preço", "Loja", "Link"];
-        const rows = [headers];
+        try {
+            const BOM = '\uFEFF';
+            const headers = ["Data", "Produto", "Preço", "Loja", "Link"];
+            const rows = [headers];
+            const dateStr = new Date().toLocaleString('pt-BR');
 
-        Object.values(results).flat().forEach(p => {
-            rows.push([
-                `"${p.title.replace(/"/g, '""')}"`, // Escape quotes
-                `"${p.price}"`,
-                `"${p.source || (p.url ? new URL(p.url).hostname : 'N/A')}"`,
-                `"${p.url}"`
-            ]);
-        });
+            Object.values(results).flat().forEach(p => {
+                // Determine price string
+                let priceStr = p.price.toString();
+                if (typeof p.price === 'number') {
+                    priceStr = p.price.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+                }
 
-        // Use semicolon for Brazilian Excel compatibility
-        const csvContent = BOM + rows.map(e => e.join(";")).join("\r\n");
-        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.setAttribute("href", url);
-        link.setAttribute("download", `busca_mp_${query.replace(/\s+/g, '_')}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+                // Clean title
+                const cleanTitle = p.title.replace(/"/g, '""').trim();
+
+                rows.push([
+                    `"${dateStr}"`,
+                    `"${cleanTitle}"`,
+                    `"${priceStr}"`,
+                    `"${p.source || (p.url ? new URL(p.url).hostname : 'N/A')}"`,
+                    `"${p.url}"`
+                ]);
+            });
+
+            const csvContent = BOM + rows.map(e => e.join(";")).join("\r\n");
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.setAttribute("href", url);
+            link.setAttribute("download", `busca_mp_${query.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        } catch (error) {
+            console.error("Erro ao exportar CSV:", error);
+            alert("Erro ao gerar o arquivo CSV.");
+        }
     };
 
     const convertImageToBase64 = (url: string): Promise<string | null> => {
         return new Promise((resolve) => {
             if (!url) return resolve(null);
 
+            // Timeout to prevent hanging
+            const timeoutId = setTimeout(() => resolve(null), 3000);
+
             const img = new Image();
             img.crossOrigin = 'Anonymous';
             img.src = url;
             img.onload = () => {
+                clearTimeout(timeoutId);
                 const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
+                // Limit resolution for PDF size
+                const maxSize = 100;
+                let width = img.width;
+                let height = img.height;
+
+                if (width > height) {
+                    if (width > maxSize) {
+                        height *= maxSize / width;
+                        width = maxSize;
+                    }
+                } else {
+                    if (height > maxSize) {
+                        width *= maxSize / height;
+                        height = maxSize;
+                    }
+                }
+
+                canvas.width = width;
+                canvas.height = height;
                 const ctx = canvas.getContext('2d');
                 if (!ctx) return resolve(null);
-                ctx.drawImage(img, 0, 0);
+
+                // Fill white background for transparent images
+                ctx.fillStyle = "#FFFFFF";
+                ctx.fillRect(0, 0, width, height);
+
+                ctx.drawImage(img, 0, 0, width, height);
                 try {
-                    const dataURL = canvas.toDataURL('image/jpeg');
+                    const dataURL = canvas.toDataURL('image/jpeg', 0.7); // Compress JPEG
                     resolve(dataURL);
                 } catch (e) {
-                    console.warn('Failed to convert image to base64', e);
                     resolve(null);
                 }
             };
             img.onerror = () => {
+                clearTimeout(timeoutId);
                 resolve(null);
             };
         });
     };
 
     const exportToPDF = async () => {
-        const doc = new jsPDF();
+        if (isExporting) return;
+        setIsExporting(true);
 
-        doc.setFontSize(18);
-        doc.text(`Relatório de Busca: ${query}`, 14, 20);
+        try {
+            // @ts-ignore
+            const doc = new jsPDF();
+            const pageWidth = doc.internal.pageSize.width;
 
-        doc.setFontSize(10);
-        doc.text(`Gerado em: ${new Date().toLocaleString()}`, 14, 28);
+            // --- HEADER ---
+            doc.setFillColor(37, 99, 235); // Blue header background
+            doc.rect(0, 0, pageWidth, 40, 'F');
 
-        let finalY = 35; // Starting Y position
+            doc.setTextColor(255, 255, 255);
+            doc.setFontSize(22);
+            doc.setFont('helvetica', 'bold');
+            doc.text("Relatório de Busca", 14, 20);
 
-        const domains = Object.entries(results);
+            doc.setFontSize(12);
+            doc.setFont('helvetica', 'normal');
+            doc.text("MP Buscador", 14, 30);
 
-        for (const [domain, prods] of domains) {
-            // Add Section Header
-            if (finalY > 270) {
-                doc.addPage();
-                finalY = 20;
-            }
+            // --- META INFO ---
+            doc.setTextColor(100, 100, 100);
+            doc.setFontSize(10);
+            const dateStr = new Date().toLocaleString('pt-BR');
+            doc.text(`Termo buscado: "${query}"`, 14, 50);
+            doc.text(`Data: ${dateStr}`, 14, 55);
+            doc.text(`Total de resultados: ${totalResults}`, 14, 60);
 
-            doc.setFontSize(14);
-            doc.setTextColor(0, 0, 0); // Black
-            doc.text(domain.replace('www.', ''), 14, finalY);
-            finalY += 5;
+            let finalY = 65;
 
-            // Pre-process rows with images
-            const tableRows: { image: string | null; title: string; price: string; link: string }[] = [];
-            for (const p of prods) {
-                const base64Img = await convertImageToBase64(p.image);
+            // --- CONTENT ---
+            const domains = Object.entries(results);
 
-                // Format price
-                let formattedPrice = p.price.toString();
-                if (!formattedPrice.includes('R$') && !formattedPrice.includes('$')) {
-                    formattedPrice = `R$ ${formattedPrice}`;
+            for (const [domain, prods] of domains) {
+                // Check page break for domain header
+                if (finalY > 250) {
+                    doc.addPage();
+                    finalY = 20;
                 }
 
-                tableRows.push({
-                    image: base64Img,
-                    title: p.title.substring(0, 50) + (p.title.length > 50 ? '...' : ''),
-                    price: formattedPrice,
-                    link: p.url
-                });
-            }
+                // Domain Header
+                doc.setFontSize(14);
+                doc.setTextColor(30, 41, 59); // Dark slate
+                doc.setFont('helvetica', 'bold');
+                doc.text(domain.replace('www.', ''), 14, finalY);
+                finalY += 8;
 
-            const bodyData = tableRows.map(row => [
-                '', // Placeholder for image
-                row.title,
-                row.price,
-                'Link' // Text for link
-            ]);
+                // Process Rows
 
-            autoTable(doc, {
-                head: [['Img', 'Produto', 'Preço', 'Link']],
-                body: bodyData,
-                startY: finalY,
-                theme: 'grid',
-                headStyles: { fillColor: [41, 128, 185] }, // Blue header
-                styles: { fontSize: 8, minCellHeight: 15, valign: 'middle' },
-                columnStyles: {
-                    0: { cellWidth: 20 }, // Image
-                    1: { cellWidth: 100 }, // Title
-                    2: { cellWidth: 30 }, // Price
-                    3: { cellWidth: 20, textColor: [0, 0, 255] } // Link
-                },
-                didDrawCell: (data) => {
-                    if (data.section === 'body') {
-                        const rowIndex = data.row.index;
-                        const originalRow = tableRows[rowIndex];
-
-                        if (!originalRow) return;
-
-                        // Draw Image
-                        if (data.column.index === 0 && originalRow.image) {
-                            doc.addImage(originalRow.image, 'JPEG', data.cell.x + 2, data.cell.y + 2, 16, 16);
-                        }
-
-                        // Make Title Link (Optional, but user asked for link)
-                        if (data.column.index === 3) {
-                            doc.link(data.cell.x, data.cell.y, data.cell.width, data.cell.height, { url: originalRow.link });
-                        }
+                // Process images in batch for this domain (limit concurrency if needed, but parallel is faster)
+                const processedProds = await Promise.all(prods.map(async (p) => {
+                    const base64 = await convertImageToBase64(p.image);
+                    let priceStr = p.price.toString();
+                    if (typeof p.price === 'number') {
+                        priceStr = p.price.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+                    } else if (!priceStr.includes('R$') && !priceStr.includes('$')) {
+                        priceStr = `R$ ${priceStr}`;
                     }
-                },
-                didDrawPage: (data) => {
-                    // @ts-ignore
-                    finalY = data.cursor.y + 15;
-                }
-            });
-        }
 
-        doc.save(`relatorio_${query.replace(/\s+/g, '_')}.pdf`);
+                    return {
+                        image: base64,
+                        title: p.title.length > 60 ? p.title.substring(0, 60) + '...' : p.title,
+                        price: priceStr,
+                        link: p.url,
+                        source: p.source
+                    };
+                }));
+
+                const bodyData = processedProds.map(p => [
+                    '', // Image placeholder
+                    p.title,
+                    p.price,
+                    'Acessar'
+                ]);
+
+                // @ts-ignore
+                autoTable(doc, {
+                    startY: finalY,
+                    head: [['Imagem', 'Produto', 'Preço', 'Link']],
+                    body: bodyData,
+                    theme: 'grid',
+                    headStyles: {
+                        fillColor: [241, 245, 249],
+                        textColor: [71, 85, 105],
+                        fontStyle: 'bold',
+                        lineWidth: 0.1,
+                        lineColor: [203, 213, 225]
+                    },
+                    bodyStyles: {
+                        textColor: [51, 65, 85],
+                        fontSize: 9,
+                        minCellHeight: 18,
+                        valign: 'middle'
+                    },
+                    alternateRowStyles: {
+                        fillColor: [250, 250, 255]
+                    },
+                    columnStyles: {
+                        0: { cellWidth: 18 },
+                        1: { cellWidth: 'auto' },
+                        2: { cellWidth: 30, halign: 'right', fontStyle: 'bold' },
+                        3: { cellWidth: 25, textColor: [37, 99, 235] }
+                    },
+                    didDrawCell: (data) => {
+                        if (data.section === 'body') {
+                            const rowIdx = data.row.index;
+                            const prod = processedProds[rowIdx];
+
+                            // Draw Image
+                            if (data.column.index === 0 && prod.image) {
+                                try {
+                                    doc.addImage(prod.image, 'JPEG', data.cell.x + 2, data.cell.y + 2, 14, 14);
+                                } catch (e) {
+                                    // ignore image error
+                                }
+                            }
+
+                            // Link
+                            if (data.column.index === 3) {
+                                doc.link(data.cell.x, data.cell.y, data.cell.width, data.cell.height, { url: prod.link });
+                            }
+                        }
+                    },
+                    didDrawPage: (_data) => {
+                        // Footer
+                        const pageCount = doc.getNumberOfPages();
+                        doc.setFontSize(8);
+                        doc.setTextColor(150);
+                        doc.text(
+                            `Página ${pageCount}`,
+                            doc.internal.pageSize.width - 20,
+                            doc.internal.pageSize.height - 10
+                        );
+                    }
+                });
+
+                // @ts-ignore
+                finalY = doc.lastAutoTable.finalY + 15;
+            }
+
+            doc.save(`relatorio_${query.replace(/\s+/g, '_')}.pdf`);
+
+        } catch (error) {
+            console.error("Erro ao gerar PDF:", error);
+            alert("Ocorreu um erro ao gerar o PDF. Tente novamente.");
+        } finally {
+            setIsExporting(false);
+        }
     };
 
     return (
@@ -175,175 +282,306 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
             display: 'flex',
             flexDirection: 'column',
             background: 'var(--color-bg)',
-            color: 'var(--color-text)'
+            color: 'var(--color-text)',
+            overflow: 'hidden' // Main container hidden overflow
         }}>
-            {/* Header */}
+            {/* --- Sticky Header --- */}
+            <header style={{
+                flexShrink: 0,
+                background: 'rgba(24, 24, 27, 0.8)', // Zinc-900 with transparency
+                backdropFilter: 'blur(16px)', // Higher blur for premium feel
+                WebkitBackdropFilter: 'blur(12px)',
+                borderBottom: '1px solid var(--color-border)',
+                // Add a gradient border overlay
+                borderImage: 'var(--gradient-primary) 1',
+                borderBottomWidth: '1px',
+                borderImageSlice: 1, // Full gradient slice for border-bottom effect check
+                // Actually simple styling:
+                // box-shadow handled below
+                display: 'flex',
+                flexDirection: 'column',
+                zIndex: 50,
+                boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)',
+                position: 'relative'
+            }}>
+                <style>{`
+                    @media (prefers-color-scheme: dark) {
+                        header { background: rgba(9, 9, 11, 0.85) !important; }
+                    }
+                    @keyframes shimmer {
+                        0% { background-position: -200% 0; }
+                        100% { background-position: 200% 0; }
+                    }
+                `}</style>
+
+                {/* Row 1: Nav & Title */}
+                <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '12px',
+                    padding: '12px 16px 8px 16px',
+                }}>
+                    <button
+                        onClick={onBack}
+                        className="hover-scale"
+                        title="Voltar para busca"
+                        style={{
+                            background: 'transparent',
+                            border: 'none',
+                            cursor: 'pointer',
+                            color: 'var(--color-text)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: '8px',
+                            borderRadius: '50%',
+                            transition: 'background 0.2s',
+                            marginRight: '4px'
+                        }}
+                        onMouseEnter={(e) => e.currentTarget.style.background = 'var(--color-bg-elevated)'}
+                        onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+                    >
+                        <ArrowBackIcon />
+                    </button>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                        <h2 style={{
+                            margin: 0,
+                            fontSize: '18px',
+                            fontWeight: 700,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis'
+                        }}>
+                            Resultados para "{query}"
+                        </h2>
+                        <span style={{ fontSize: '13px', color: 'var(--color-text-secondary)' }}>
+                            {totalResults} produtos encontrados
+                        </span>
+                    </div>
+                </div>
+
+
+            </header>
             <div style={{
-                padding: '16px',
+                flexShrink: 0,
+                background: 'var(--color-bg-surface)',
+                backdropFilter: 'blur(12px)',
+                WebkitBackdropFilter: 'blur(12px)',
                 borderBottom: '1px solid var(--color-border)',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '12px',
-                background: 'var(--color-bg-elevated)',
-                boxShadow: 'var(--shadow-sm)',
-                position: 'sticky',
-                top: 0,
-                zIndex: 20
+                justifyContent: 'space-between',
+                padding: '8px 16px',
+                zIndex: 49,
+                boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.05)',
+                position: 'relative'
             }}>
-                <button
-                    onClick={onBack}
-                    className="btn-icon"
-                    title="Voltar"
-                    style={{
-                        fontSize: '18px',
-                        background: 'transparent',
-                        border: 'none',
-                        cursor: 'pointer',
-                        color: 'var(--color-text)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        // padding: '8px',
-                        borderRadius: '50%'
-                    }}
-                    onMouseEnter={(e) => e.currentTarget.style.background = 'var(--color-bg)'}
-                    onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
-                >
-                    ←
-                </button>
-                <div style={{ flex: 1 }}>
-                    <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--color-text)' }}>Resultados</h2>
-                    <p style={{ margin: 0, fontSize: '13px', color: 'var(--color-text-secondary)' }}>
-                        Buscando por <span style={{ color: 'var(--color-primary)', fontWeight: 600 }}>"{query}"</span>
-                    </p>
-                </div>
-
-
-            </div>
-
-            {/* Status Bar - Improved Clarity */}
-            {/* Export Area */}
-            {hasResults && (
+                {/* Export Actions (Left) */}
                 <div style={{
-                    padding: '12px 16px',
-                    color: 'var(--color-text-secondary)',
-                    background: 'var(--color-bg-overlay)',
-                    borderBottom: '1px solid var(--color-border)',
                     display: 'flex',
                     alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '12px'
+                    justifyContent: "space-evenly",
+                    gap: '12px',
+                    height: '100%'
                 }}>
                     <span style={{
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        color: 'var(--color-text-secondary)',
+                        fontSize: '13px',
                         textTransform: 'uppercase',
-                        letterSpacing: '1px'
+                        fontWeight: 800,
+                        background: 'var(--gradient-text)',
+                        WebkitBackgroundClip: 'text',
+                        WebkitTextFillColor: 'var(--color-primary-dark)',
+                        backgroundClip: 'text',
+                        color: 'var(--color-primary-lighter)',
+                        letterSpacing: '0.05em',
+                        display: 'inline-block',
+                        paddingTop: '2px'
                     }}>
-                        Exportar dados da busca
+                        Exportar Dados
                     </span>
+                    {hasResults && (
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                            {hasResults && (
+                                <div style={{ display: 'flex', gap: '8px' }}>
+                                    <button
+                                        onClick={exportToCSV}
+                                        title="Exportar CSV"
+                                        className="export-btn"
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '6px',
+                                            padding: '6px 10px',
+                                            borderRadius: '8px',
+                                            border: '1px solid var(--color-border)',
+                                            background: 'rgba(255,255,255,0.05)',
+                                            color: 'var(--color-text)',
+                                            fontSize: '12px',
+                                            fontWeight: 500,
+                                            cursor: 'pointer',
+                                            transition: 'all 0.2s'
+                                        }}
+                                        onMouseEnter={(e) => {
+                                            e.currentTarget.style.borderColor = '#10b981';
+                                            e.currentTarget.style.color = '#10b981';
+                                            e.currentTarget.style.background = 'rgba(16, 185, 129, 0.1)';
+                                        }}
+                                        onMouseLeave={(e) => {
+                                            e.currentTarget.style.borderColor = 'var(--color-border)';
+                                            e.currentTarget.style.color = 'var(--color-text)';
+                                            e.currentTarget.style.background = 'rgba(255,255,255,0.05)';
+                                        }}
+                                    >
+                                        <TableViewIcon sx={{ fontSize: 18 }} />
+                                        <span className="btn-label">CSV</span>
+                                    </button>
 
-                    <div style={{ display: 'flex', gap: '8px' }}>
-                        <button
-                            onClick={exportToCSV}
-                            title="Exportar CSV"
-                            style={{
-                                background: 'var(--color-bg-surface)',
-                                border: '1px solid var(--color-border)',
-                                color: 'var(--color-text)',
-                                borderRadius: 'var(--radius-sm)',
-                                padding: '6px 12px',
-                                cursor: 'pointer',
-                                fontSize: '13px',
-                                fontWeight: 600,
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '6px',
-                                boxShadow: 'var(--shadow-sm)',
-                                transition: 'all 0.2s'
-                            }}
-                            onMouseEnter={(e) => {
-                                e.currentTarget.style.borderColor = 'var(--color-primary)';
-                                e.currentTarget.style.color = 'var(--color-primary)';
-                                e.currentTarget.style.transform = 'translateY(-1px)';
-                            }}
-                            onMouseLeave={(e) => {
-                                e.currentTarget.style.borderColor = 'var(--color-border)';
-                                e.currentTarget.style.color = 'var(--color-text)';
-                                e.currentTarget.style.transform = 'translateY(0)';
-                            }}
-                        >
-                            <span style={{ fontSize: '16px' }}>📄</span> CSV
-                        </button>
-                        <button
-                            onClick={exportToPDF}
-                            title="Exportar PDF"
-                            style={{
-                                background: 'var(--color-bg-surface)',
-                                border: '1px solid var(--color-border)',
-                                color: 'var(--color-text)',
-                                borderRadius: 'var(--radius-sm)',
-                                padding: '6px 12px',
-                                cursor: 'pointer',
-                                fontSize: '13px',
-                                fontWeight: 600,
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '6px',
-                                boxShadow: 'var(--shadow-sm)',
-                                transition: 'all 0.2s'
-                            }}
-                            onMouseEnter={(e) => {
-                                e.currentTarget.style.borderColor = 'var(--color-error)'; // PDF usually red/error color theme
-                                e.currentTarget.style.color = 'var(--color-error)';
-                                e.currentTarget.style.transform = 'translateY(-1px)';
-                            }}
-                            onMouseLeave={(e) => {
-                                e.currentTarget.style.borderColor = 'var(--color-border)';
-                                e.currentTarget.style.color = 'var(--color-text)';
-                                e.currentTarget.style.transform = 'translateY(0)';
-                            }}
-                        >
-                            <span style={{ fontSize: '16px' }}>📑</span> PDF
-                        </button>
-                    </div>
+                                    <button
+                                        onClick={exportToPDF}
+                                        disabled={isExporting}
+                                        title="Exportar PDF"
+                                        className="export-btn"
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '6px',
+                                            padding: '6px 10px',
+                                            borderRadius: '8px',
+                                            border: '1px solid var(--color-border)',
+                                            background: 'rgba(255,255,255,0.05)',
+                                            color: 'var(--color-text)',
+                                            fontSize: '12px',
+                                            fontWeight: 500,
+                                            cursor: isExporting ? 'wait' : 'pointer',
+                                            opacity: isExporting ? 0.7 : 1,
+                                            transition: 'all 0.2s'
+                                        }}
+                                        onMouseEnter={(e) => {
+                                            if (isExporting) return;
+                                            e.currentTarget.style.borderColor = '#ef4444';
+                                            e.currentTarget.style.color = '#ef4444';
+                                            e.currentTarget.style.background = 'rgba(239, 68, 68, 0.1)';
+                                        }}
+                                        onMouseLeave={(e) => {
+                                            if (isExporting) return;
+                                            e.currentTarget.style.borderColor = 'var(--color-border)';
+                                            e.currentTarget.style.color = 'var(--color-text)';
+                                            e.currentTarget.style.background = 'rgba(255,255,255,0.05)';
+                                        }}
+                                    >
+                                        {isExporting ? (
+                                            <div className="spinner" style={{ width: 14, height: 14, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+                                        ) : (
+                                            <PictureAsPdfIcon sx={{ fontSize: 18 }} />
+                                        )}
+                                        <span className="btn-label">PDF</span>
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    )}
                 </div>
-            )}
 
-            {/* Results List */}
+                {/* Global Progress Indicator (Right) */}
+                {Object.values(statuses).some(s => s === 'searching') && (
+                    <div style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '12px'
+                    }}>
+                        <div style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'flex-end',
+                            gap: '2px'
+                        }}>
+                            <span style={{
+                                fontSize: '11px',
+                                color: 'var(--color-text-secondary)',
+                                fontWeight: 500,
+                                animation: 'pulse 2s infinite'
+                            }}>
+                                Buscando em lojas...
+                            </span>
+                        </div>
+                        <div style={{
+                            width: '80px',
+                            height: '4px',
+                            background: 'var(--color-border)',
+                            borderRadius: '2px',
+                            overflow: 'hidden',
+                            position: 'relative'
+                        }}>
+                            <div style={{
+                                position: 'absolute',
+                                top: 0,
+                                left: 0,
+                                height: '100%',
+                                width: '100%',
+                                background: 'linear-gradient(90deg, transparent, var(--color-primary), transparent)',
+                                backgroundSize: '200% 100%',
+                                animation: 'shimmer 1.5s infinite linear',
+                                borderRadius: '2px'
+                            }} />
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            {/* --- Content --- */}
             <div style={{
                 flex: 1,
                 overflowY: 'auto',
-                padding: '16px',
                 scrollBehavior: 'smooth',
+                padding: '16px',
                 background: 'var(--color-bg)'
             }}>
+                {/* Empty State */}
                 {!hasResults && Object.values(statuses).every(s => s !== 'searching') && (
-                    <div style={{
+                    <div className="fade-in-up" style={{
+                        marginTop: '60px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
                         textAlign: 'center',
-                        padding: '60px 20px',
                         color: 'var(--color-text-secondary)',
-                        background: 'var(--color-bg-elevated)',
-                        borderRadius: 'var(--radius-lg)',
-                        margin: '20px',
-                        border: '1px solid var(--color-border)',
-                        boxShadow: 'var(--shadow-sm)'
                     }}>
-                        <div style={{ fontSize: '48px', marginBottom: '16px' }}>😕</div>
+                        <div style={{
+                            width: '80px',
+                            height: '80px',
+                            borderRadius: '50%',
+                            background: 'var(--color-bg-elevated)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            marginBottom: '16px',
+                            boxShadow: 'var(--shadow-md)'
+                        }}>
+                            <FilterAltIcon sx={{ fontSize: 40, opacity: 0.5 }} />
+                        </div>
                         <h3 style={{ margin: '0 0 8px 0', color: 'var(--color-text)' }}>Nenhum resultado encontrado</h3>
-                        <p style={{ margin: 0, fontSize: '14px' }}>
-                            Tente buscar por termos mais genéricos ou verifique se os sites estão ativos.
+                        <p style={{ maxWidth: '300px', margin: 0 }}>
+                            Não encontramos produtos para esta busca. Tente termos mais gerais.
                         </p>
                     </div>
                 )}
 
+                {/* Results Grid/List */}
                 {Object.entries(results).map(([domain, prods]) => (
-                    <ResultGroup key={domain} domain={domain} products={prods} />
+                    <div key={domain} className="fade-in-up">
+                        <ResultGroup domain={domain} products={prods} />
+                    </div>
                 ))}
             </div>
-        </div>
+
+            <style>{`
+                @media (max-width: 480px) {
+                    .btn-label { display: none; }
+                }
+                @keyframes spin { to { transform: rotate(360deg); } }
+            `}</style>
+        </div >
     );
 }
-
-
