@@ -14,6 +14,44 @@ function removeDuplicates(list) {
     return Array.from(map.values());
 }
 
+function findBestImage(el) {
+    const images = Array.from(el.querySelectorAll('img'));
+    if (el.tagName === 'IMG') images.push(el);
+
+    for (const img of images) {
+        // 1. Try standard src
+        if (img.src && !img.src.includes('data:image') && !img.src.includes('placeholder')) return img.src;
+        // 2. Try lazy loading attributes
+        if (img.dataset.src && !img.dataset.src.includes('data:image')) return img.dataset.src;
+        if (img.dataset.lazy && !img.dataset.lazy.includes('data:image')) return img.dataset.lazy;
+        if (img.srcset) {
+            const parts = img.srcset.split(',');
+            const largest = parts[parts.length - 1].split(' ')[0];
+            if (!largest.includes('data:image')) return largest;
+        }
+    }
+
+    // 3. Try background image on the element itself or children
+    const withBg = [el, ...el.querySelectorAll('div, span, a')];
+    for (const node of withBg) {
+        const style = window.getComputedStyle(node);
+        if (style.backgroundImage && style.backgroundImage !== 'none') {
+            const url = style.backgroundImage.slice(4, -1).replace(/["']/g, "");
+            if (url.startsWith('http')) return url;
+        }
+    }
+
+    const firstImg = el.querySelector('img');
+    return firstImg ? firstImg.src : null; // Fallback
+}
+
+function cleanPrice(text) {
+    if (!text) return null;
+    // Matches R$ 1.234,56 even if followed by /m², cada, etc.
+    const match = text.match(/R\$\s*(\d{1,3}(?:\.?\d{3})*,\d{2})/);
+    return match ? match[1].replace(/\./g, '').replace(',', '.') : null;
+}
+
 // ============================================
 // STRATEGY BASE CLASS
 // ============================================
@@ -98,7 +136,8 @@ class MicrodataStrategy extends Strategy {
             };
 
             const title = getProp('name');
-            const image = getProp('image');
+            // Try to use helper for better image finding
+            const image = findBestImage(item) || getProp('image');
             const url = item.querySelector("a[itemprop='url']")?.href || window.location.href;
 
             let price = getProp('price');
@@ -114,14 +153,17 @@ class MicrodataStrategy extends Strategy {
             }
 
             if (title && price) {
-                results.push({
-                    title: title.trim(),
-                    price: price.replace(/[^0-9,.]/g, ''),
-                    currency: currency || 'BRL',
-                    image,
-                    url,
-                    source: this.name
-                });
+                const cleanedPrice = cleanPrice(price);
+                if (cleanedPrice) {
+                    results.push({
+                        title: title.trim(),
+                        price: cleanedPrice,
+                        currency: currency || 'BRL',
+                        image,
+                        url,
+                        source: this.name
+                    });
+                }
             }
         });
 
@@ -334,17 +376,14 @@ class VtexIoStrategy extends Strategy {
             const priceRaw = priceEl?.innerText || "";
 
             // Fix: Picks the FIRST valid price in the string (avoids concatenated installment prices)
-            // Matches R$ 1.234,56
-            const priceMatch = priceRaw.match(/R\$\s*(\d{1,3}(?:\.?\d{3})*,\d{2})/);
-            const price = priceMatch ? priceMatch[1] : null;
+            const price = cleanPrice(priceRaw);
 
             // Link
             const linkEl = el.querySelector('a[class*="clearLink"], a');
             const url = linkEl?.href || window.location.href;
 
             // Imagem
-            const imgEl = el.querySelector('img[class*="imageNormal"], img[class*="image"], img');
-            const image = imgEl?.src;
+            const image = findBestImage(el);
 
             if (title && price) {
                 // Filter out non-product lookalikes (too short title)
@@ -352,7 +391,7 @@ class VtexIoStrategy extends Strategy {
 
                 results.push({
                     title: title.trim(),
-                    price: price.replace(/\./g, '').replace(',', '.'), // Standardize to 1234.56 format
+                    price: price, // Already cleaned
                     currency: 'BRL',
                     image,
                     url,
@@ -484,19 +523,11 @@ class VisualClusteringStrategy extends Strategy {
 
     extractPrice(el) {
         const text = el.innerText;
-        const priceRegex = /R\$\s*(\d{1,3}(?:\.?\d{3})*,\d{2})/;
-        const match = text.match(priceRegex);
-
-        if (match) {
-            return match[1].replace('.', '').replace(',', '.');
-        }
-
-        return null;
+        return cleanPrice(text);
     }
 
     extractImage(el) {
-        const img = el.querySelector('img');
-        return img ? (img.src || img.dataset.src) : null;
+        return findBestImage(el);
     }
 
     extractUrl(el) {

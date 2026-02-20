@@ -14,6 +14,44 @@ function removeDuplicates(list) {
     return Array.from(map.values());
 }
 
+function findBestImage(el) {
+    const images = Array.from(el.querySelectorAll('img'));
+    if (el.tagName === 'IMG') images.push(el);
+
+    for (const img of images) {
+        // 1. Try standard src
+        if (img.src && !img.src.includes('data:image') && !img.src.includes('placeholder')) return img.src;
+        // 2. Try lazy loading attributes
+        if (img.dataset.src && !img.dataset.src.includes('data:image')) return img.dataset.src;
+        if (img.dataset.lazy && !img.dataset.lazy.includes('data:image')) return img.dataset.lazy;
+        if (img.srcset) {
+            const parts = img.srcset.split(',');
+            const largest = parts[parts.length - 1].split(' ')[0];
+            if (!largest.includes('data:image')) return largest;
+        }
+    }
+
+    // 3. Try background image on the element itself or children
+    const withBg = [el, ...el.querySelectorAll('div, span, a')];
+    for (const node of withBg) {
+        const style = window.getComputedStyle(node);
+        if (style.backgroundImage && style.backgroundImage !== 'none') {
+            const url = style.backgroundImage.slice(4, -1).replace(/["']/g, "");
+            if (url.startsWith('http')) return url;
+        }
+    }
+
+    const firstImg = el.querySelector('img');
+    return firstImg ? firstImg.src : null; // Fallback
+}
+
+function cleanPrice(text) {
+    if (!text) return null;
+    // Matches R$ 1.234,56 even if followed by /m², cada, etc.
+    const match = text.match(/R\$\s*(\d{1,3}(?:\.?\d{3})*,\d{2})/);
+    return match ? match[1].replace(/\./g, '').replace(',', '.') : null;
+}
+
 // ============================================
 // STRATEGY BASE CLASS
 // ============================================
@@ -22,7 +60,7 @@ class Strategy {
     constructor(name) {
         this.name = name;
     }
-    
+
     execute() {
         throw new Error("Method 'execute' must be implemented.");
     }
@@ -40,17 +78,17 @@ class JsonLdStrategy extends Strategy {
     execute() {
         const results = [];
         const scripts = document.querySelectorAll('script[type="application/ld+json"]');
-        
+
         scripts.forEach(script => {
             try {
                 const data = JSON.parse(script.innerText);
                 const items = Array.isArray(data) ? data : [data];
-                
+
                 items.forEach(item => {
                     if (item['@type'] === 'Product') {
                         this.extract(item, results);
                     }
-                    
+
                     if (item['@type'] === 'ItemList' && item.itemListElement) {
                         item.itemListElement.forEach(listItem => {
                             const product = listItem.item || listItem;
@@ -90,41 +128,45 @@ class MicrodataStrategy extends Strategy {
     execute() {
         const results = [];
         const items = document.querySelectorAll('[itemtype*="schema.org/Product"]');
-        
+
         items.forEach(item => {
             const getProp = (prop) => {
                 const el = item.querySelector(`[itemprop='${prop}']`);
                 return el?.content || el?.innerText || el?.src;
             };
-            
+
             const title = getProp('name');
-            const image = getProp('image');
+            // Try to use helper for better image finding
+            const image = findBestImage(item) || getProp('image');
             const url = item.querySelector("a[itemprop='url']")?.href || window.location.href;
-            
+
             let price = getProp('price');
             let currency = getProp('priceCurrency');
-            
+
             if (!price) {
                 const offer = item.querySelector("[itemprop='offers']");
                 if (offer) {
-                    price = offer.querySelector("[itemprop='price']")?.content || 
-                            offer.querySelector("[itemprop='price']")?.innerText;
+                    price = offer.querySelector("[itemprop='price']")?.content ||
+                        offer.querySelector("[itemprop='price']")?.innerText;
                     currency = offer.querySelector("[itemprop='priceCurrency']")?.content;
                 }
             }
 
             if (title && price) {
-                results.push({
-                    title: title.trim(),
-                    price: price.replace(/[^0-9,.]/g, ''),
-                    currency: currency || 'BRL',
-                    image,
-                    url,
-                    source: this.name
-                });
+                const cleanedPrice = cleanPrice(price);
+                if (cleanedPrice) {
+                    results.push({
+                        title: title.trim(),
+                        price: cleanedPrice,
+                        currency: currency || 'BRL',
+                        image,
+                        url,
+                        source: this.name
+                    });
+                }
             }
         });
-        
+
         return results;
     }
 }
@@ -140,7 +182,7 @@ class MetaTagsStrategy extends Strategy {
 
     execute() {
         const results = [];
-        const getMeta = (name) => 
+        const getMeta = (name) =>
             document.querySelector(`meta[property='${name}'], meta[name='${name}']`)?.content;
 
         const title = getMeta('og:title') || getMeta('twitter:title');
@@ -199,15 +241,15 @@ class SpecificSelectorsStrategy extends Strategy {
             const price = el.querySelector('[data-sqe="name"] + div > div, .ZEgDH9, .hpDKMN')?.innerText;
             const link = el.querySelector('a')?.href;
             const img = el.querySelector('img')?.src;
-            
+
             if (title && price) {
-                results.push({ 
-                    title, 
-                    price: price.replace(/[^0-9,]/g, ''), 
-                    currency: 'BRL', 
-                    image: img, 
-                    url: link, 
-                    source: 'shopee' 
+                results.push({
+                    title,
+                    price: price.replace(/[^0-9,]/g, ''),
+                    currency: 'BRL',
+                    image: img,
+                    url: link,
+                    source: 'shopee'
                 });
             }
         });
@@ -242,7 +284,7 @@ class SpecificSelectorsStrategy extends Strategy {
             const price = el.querySelector('.a-price-whole, .a-price .a-offscreen')?.innerText;
             const link = el.querySelector('h2 a, .a-link-normal')?.href;
             const img = el.querySelector('img.s-image')?.src;
-            
+
             if (title && price) {
                 results.push({
                     title,
@@ -263,7 +305,7 @@ class SpecificSelectorsStrategy extends Strategy {
             const price = el.querySelector('.priceCard, [class*="priceCard"]')?.innerText;
             const link = el.querySelector('a')?.href;
             const img = el.querySelector('img')?.src;
-            
+
             if (title && price) {
                 results.push({
                     title,
@@ -280,19 +322,19 @@ class SpecificSelectorsStrategy extends Strategy {
     scrapeMagazineLuiza(results) {
         // Updated selectors for 2024/2025 Magalu React structure
         const items = document.querySelectorAll('[data-testid="product-card-container"], [data-testid="product-card-content"], [data-testid="product-list-item"]');
-        
+
         items.forEach(el => {
             const title = el.querySelector('[data-testid="product-title"], h2, h3')?.innerText;
-            
+
             // Price often in "R$ 100,00" format inside a specific testid
-            const priceEl = el.querySelector('[data-testid="price-value"], [data-testid="product-price"], .sc-kpDqfm'); 
+            const priceEl = el.querySelector('[data-testid="price-value"], [data-testid="product-price"], .sc-kpDqfm');
             const priceRaw = priceEl?.innerText || "";
             const priceMatch = priceRaw.match(/R\$\s*(\d{1,3}(?:\.?\d{3})*,\d{2})/);
             const price = priceMatch ? priceMatch[1] : null;
 
             const link = el.querySelector('a')?.href;
             const img = el.querySelector('img')?.src;
-            
+
             if (title && price) {
                 results.push({
                     title: title.trim(),
@@ -321,9 +363,9 @@ class VtexIoStrategy extends Strategy {
         // Seletores comuns do VTEX IO (mais genéricos)
         // Telhanorte/Joli costumam usar vtex-product-summary...
         const containerSelector = '[class*="vtex-product-summary-2-x-element"], [class*="product-summary"], .shelf-item, [class*="vtex-search-result-3-x-galleryItem"]';
-        
+
         const items = document.querySelectorAll(containerSelector);
-        
+
         items.forEach(el => {
             // Título: Tenta varios
             const titleEl = el.querySelector('[class*="productBrand"], [class*="brandName"], h3, .name');
@@ -332,27 +374,24 @@ class VtexIoStrategy extends Strategy {
             // Preço
             const priceEl = el.querySelector('[class*="currencyContainer"], [class*="sellingPrice"], .price, [class*="price-"]');
             const priceRaw = priceEl?.innerText || "";
-            
+
             // Fix: Picks the FIRST valid price in the string (avoids concatenated installment prices)
-            // Matches R$ 1.234,56
-            const priceMatch = priceRaw.match(/R\$\s*(\d{1,3}(?:\.?\d{3})*,\d{2})/);
-            const price = priceMatch ? priceMatch[1] : null;
+            const price = cleanPrice(priceRaw);
 
             // Link
             const linkEl = el.querySelector('a[class*="clearLink"], a');
             const url = linkEl?.href || window.location.href;
 
             // Imagem
-            const imgEl = el.querySelector('img[class*="imageNormal"], img[class*="image"], img');
-            const image = imgEl?.src;
+            const image = findBestImage(el);
 
             if (title && price) {
                 // Filter out non-product lookalikes (too short title)
                 if (title.length < 5) return;
-                
+
                 results.push({
                     title: title.trim(),
-                    price: price.replace(/\./g, '').replace(',', '.'), // Standardize to 1234.56 format
+                    price: price, // Already cleaned
                     currency: 'BRL',
                     image,
                     url,
@@ -378,11 +417,11 @@ class VisualClusteringStrategy extends Strategy {
     execute() {
         const clusters = this.findClusters();
         const bestCluster = this.pickBestCluster(clusters);
-        
+
         if (!bestCluster) return [];
 
         return bestCluster.elements.map(el => this.extractFromElement(el))
-                                   .filter(p => this.validateProduct(p));
+            .filter(p => this.validateProduct(p));
     }
 
     findClusters() {
@@ -391,7 +430,7 @@ class VisualClusteringStrategy extends Strategy {
 
         allElements.forEach(el => {
             if (el.offsetWidth < 50 || el.offsetHeight < 50) return;
-            
+
             const signature = el.tagName + '>' + (el.className.baseVal || el.className || '');
             if (!clusters.has(signature)) {
                 clusters.set(signature, []);
@@ -420,7 +459,7 @@ class VisualClusteringStrategy extends Strategy {
             let totalLinks = 0;
 
             const sample = cluster.elements.slice(0, 5);
-            
+
             for (const el of sample) {
                 if (this.hasPrice(el)) totalPrices++;
                 if (this.hasImage(el)) totalImages++;
@@ -431,7 +470,7 @@ class VisualClusteringStrategy extends Strategy {
             if (totalPrices / density > 0.6) score += 5;
             if (totalImages / density > 0.8) score += 3;
             if (totalLinks / density > 0.8) score += 2;
-            
+
             const el = cluster.elements[0];
             if (el.offsetWidth > window.innerWidth * 0.9) score -= 5;
 
@@ -473,7 +512,7 @@ class VisualClusteringStrategy extends Strategy {
         for (const h of headings) {
             if (h.innerText.length > 5) return h.innerText;
         }
-        
+
         const links = el.querySelectorAll('a');
         for (const a of links) {
             if (a.innerText.length > 10) return a.innerText;
@@ -484,19 +523,11 @@ class VisualClusteringStrategy extends Strategy {
 
     extractPrice(el) {
         const text = el.innerText;
-        const priceRegex = /R\$\s*(\d{1,3}(?:\.?\d{3})*,\d{2})/; 
-        const match = text.match(priceRegex);
-        
-        if (match) {
-            return match[1].replace('.', '').replace(',', '.');
-        }
-        
-        return null;
+        return cleanPrice(text);
     }
 
     extractImage(el) {
-        const img = el.querySelector('img');
-        return img ? (img.src || img.dataset.src) : null;
+        return findBestImage(el);
     }
 
     extractUrl(el) {
@@ -521,7 +552,7 @@ class StrategyManager {
             new MetaTagsStrategy(),
             new SpecificSelectorsStrategy(),
             new VtexIoStrategy(), // NEW: VTEX Support
-            new VisualClusteringStrategy() 
+            new VisualClusteringStrategy()
         ];
         this.domain = window.location.hostname;
         this.telemetry = new window.TelemetrySystem('scraper');
@@ -530,7 +561,7 @@ class StrategyManager {
     async executeAll() {
         const profile = await this.telemetry.getSiteProfile();
         const pref = profile.preferences?.scraping_strategy;
-        
+
         // 1. Tentar estratégia preferida
         if (pref) {
             const strategy = this.strategies.find(s => s.name === pref);
@@ -542,7 +573,7 @@ class StrategyManager {
                         await this.telemetry.log('success', `Preferred strategy found ${results.length} products`);
                         return removeDuplicates(results);
                     }
-                } catch(e) {
+                } catch (e) {
                     await this.telemetry.log('warn', `Preferred strategy failed: ${e.message}`);
                 }
             }
@@ -558,7 +589,7 @@ class StrategyManager {
             try {
                 const results = strategy.execute();
                 const count = results.length;
-                
+
                 if (count > 0) {
                     allResults = [...allResults, ...results];
                     if (count > maxCount) {
@@ -634,59 +665,59 @@ class ScraperOrchestrator {
             }
         }, 15000);
     }
-    
+
     // --- SAFE GUARD TO PREVENT HOME PAGE SCRAPING ---
     isSafeToScrape() {
         const href = window.location.href;
         const pathname = window.location.pathname;
         const search = window.location.search;
-        
+
         // 1. Ignorar Home Page Limpa (e.g. site.com ou site.com/)
         if ((pathname === '/' || pathname === '') && search === '') return false;
-        
+
         // 2. Permitir se tiver params de busca OU path que parece busca
         const indicators = ['search', 'busca', 'q=', 'k=', 'query=', 'pesquisa', 'lista', 'categoria', 'promocao', 'ofertas'];
         if (indicators.some(i => href.toLowerCase().includes(i))) return true;
-        
+
         // 3. Permitir paths diretos se tiverem conteúdo (fallback Joli/Telhanorte)
         // Ex: site.com/torneira (pathname = /torneira)
         if (pathname.length > 3 && pathname.split('/').length >= 2) {
-             // Aceita paths como /torneira, /celular, mas recusa /conta, /login se necessário
-             // Por enquanto, ser permissivo é melhor que bloquear busca válida
-             return true; 
+            // Aceita paths como /torneira, /celular, mas recusa /conta, /login se necessário
+            // Por enquanto, ser permissivo é melhor que bloquear busca válida
+            return true;
         }
-        
+
         console.warn("⚠️ Skipping scrape on likely homepage/irrelevent page");
         return false;
     }
 
     async runScrape() {
         if (this.state.isScraping) return;
-        
+
         // Apply Safety Check
         if (!this.isSafeToScrape()) {
-             // Only log warning once
-             if (this.state.scrapCount === 0) {
-                 this.strategies.telemetry.log('warn', 'Skipping scrape: Page does not look like search results');
-                 this.reportComplete(); // Behave as if finished with 0 results
-             }
-             return;
+            // Only log warning once
+            if (this.state.scrapCount === 0) {
+                this.strategies.telemetry.log('warn', 'Skipping scrape: Page does not look like search results');
+                this.reportComplete(); // Behave as if finished with 0 results
+            }
+            return;
         }
 
         this.state.isScraping = true;
-        
+
         try {
             const products = await this.strategies.executeAll();
             this.state.scrapCount++;
-            
+
             const hasNewProducts = !this.arraysEqual(products, this.state.lastResults);
-            
+
             if (products.length > 0) {
                 if (hasNewProducts) {
                     this.state.lastResults = products;
                     this.reportResults(products);
                 }
-                
+
                 if (!this.state.hasCompletedInitialScrape) {
                     this.state.hasCompletedInitialScrape = true;
                     this.reportComplete();
@@ -696,7 +727,7 @@ class ScraperOrchestrator {
                 console.log("⏳ No results on first try, will retry...");
                 setTimeout(() => this.runScrape(), 20000);
             }
-            
+
         } catch (e) {
             console.error("❌ Scraping error:", e);
             this.reportError(e.message);
@@ -711,7 +742,7 @@ class ScraperOrchestrator {
             clearTimeout(timer);
             timer = setTimeout(() => this.runScrape(), 50000); // 50s cooldown
         });
-        
+
         this.observer.observe(document.body, {
             childList: true,
             subtree: true
@@ -729,20 +760,20 @@ class ScraperOrchestrator {
         const validProducts = products.filter(p => {
             if (!p || typeof p !== 'object') return false;
             if (!p.title || !p.price) return false;
-            
+
             if (!p.url || typeof p.url !== 'string') {
                 p.url = window.location.href;
             }
-            
+
             if (!p.image || typeof p.image !== 'string') {
                 p.image = 'https://via.placeholder.com/150?text=No+Image';
             }
-            
+
             return true;
         });
-        
+
         console.log(`📤 Sending ${validProducts.length} validated products`);
-        
+
         chrome.runtime.sendMessage({
             type: "SEARCH_RESULTS",
             url: window.location.href,

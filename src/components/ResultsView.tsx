@@ -359,8 +359,51 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
                             {totalResults} produtos encontrados
                         </span>
                     </div>
+                    {/* Global Progress Indicator (Right) */}
+                    {Object.values(statuses).some(s => s === 'searching') && (
+                        <div style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '12px'
+                        }}>
+                            <div style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'flex-end',
+                                gap: '2px'
+                            }}>
+                                <span style={{
+                                    fontSize: '11px',
+                                    color: 'var(--color-text-secondary)',
+                                    fontWeight: 500,
+                                    animation: 'pulse 2s infinite'
+                                }}>
+                                    Buscando...
+                                </span>
+                            </div>
+                            <div style={{
+                                width: '80px',
+                                height: '4px',
+                                background: 'var(--color-border)',
+                                borderRadius: '2px',
+                                overflow: 'hidden',
+                                position: 'relative'
+                            }}>
+                                <div style={{
+                                    position: 'absolute',
+                                    top: 0,
+                                    left: 0,
+                                    height: '100%',
+                                    width: '100%',
+                                    background: 'linear-gradient(90deg, transparent, var(--color-primary), transparent)',
+                                    backgroundSize: '200% 100%',
+                                    animation: 'shimmer 1.5s infinite linear',
+                                    borderRadius: '2px'
+                                }} />
+                            </div>
+                        </div>
+                    )}
                 </div>
-
 
             </header>
             <div style={{
@@ -482,51 +525,6 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
                         </div>
                     )}
                 </div>
-
-                {/* Global Progress Indicator (Right) */}
-                {Object.values(statuses).some(s => s === 'searching') && (
-                    <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '12px'
-                    }}>
-                        <div style={{
-                            display: 'flex',
-                            flexDirection: 'column',
-                            alignItems: 'flex-end',
-                            gap: '2px'
-                        }}>
-                            <span style={{
-                                fontSize: '11px',
-                                color: 'var(--color-text-secondary)',
-                                fontWeight: 500,
-                                animation: 'pulse 2s infinite'
-                            }}>
-                                Buscando em lojas...
-                            </span>
-                        </div>
-                        <div style={{
-                            width: '80px',
-                            height: '4px',
-                            background: 'var(--color-border)',
-                            borderRadius: '2px',
-                            overflow: 'hidden',
-                            position: 'relative'
-                        }}>
-                            <div style={{
-                                position: 'absolute',
-                                top: 0,
-                                left: 0,
-                                height: '100%',
-                                width: '100%',
-                                background: 'linear-gradient(90deg, transparent, var(--color-primary), transparent)',
-                                backgroundSize: '200% 100%',
-                                animation: 'shimmer 1.5s infinite linear',
-                                borderRadius: '2px'
-                            }} />
-                        </div>
-                    </div>
-                )}
             </div>
 
             {/* --- Content --- */}
@@ -574,6 +572,68 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
                         <ResultGroup domain={domain} products={prods} />
                     </div>
                 ))}
+
+                {/* Contingency Cards for Empty Results */}
+                {Object.entries(statuses).map(([domain, status]) => {
+                    if (status === 'completed' && (!results[domain] || results[domain].length === 0)) {
+                        return (
+                            <div key={domain} className="fade-in-up" style={{
+                                marginTop: '16px',
+                                padding: '16px',
+                                borderRadius: '12px',
+                                background: 'var(--color-bg-elevated)',
+                                border: '1px dashed var(--color-border)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '16px'
+                            }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                    <div style={{
+                                        width: '40px',
+                                        height: '40px',
+                                        borderRadius: '50%',
+                                        background: 'var(--color-bg-surface)',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        color: 'var(--color-text-secondary)'
+                                    }}>
+                                        <FilterAltIcon sx={{ fontSize: 20 }} />
+                                    </div>
+                                    <div>
+                                        <h4 style={{ margin: '0 0 4px 0', fontSize: '14px', fontWeight: 600 }}>
+                                            {domain.replace('www.', '')}
+                                        </h4>
+                                        <p style={{ margin: 0, fontSize: '12px', color: 'var(--color-text-secondary)' }}>
+                                            Não encontramos resultados automáticos.
+                                        </p>
+                                    </div>
+                                </div>
+                                <a
+                                    href={`https://${domain}/search?q=${encodeURIComponent(query)}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    style={{
+                                        padding: '8px 16px',
+                                        borderRadius: '8px',
+                                        background: 'rgba(37, 99, 235, 0.1)',
+                                        color: '#2563eb',
+                                        fontSize: '13px',
+                                        fontWeight: 600,
+                                        textDecoration: 'none',
+                                        transition: 'background 0.2s'
+                                    }}
+                                    onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(37, 99, 235, 0.2)'}
+                                    onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(37, 99, 235, 0.1)'}
+                                >
+                                    Abrir Site
+                                </a>
+                            </div>
+                        );
+                    }
+                    return null;
+                })}
             </div>
 
             <style>{`

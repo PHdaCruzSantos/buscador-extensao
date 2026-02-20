@@ -188,6 +188,13 @@ class AdaptiveSearchRunner {
             }
         }
 
+        // Generic heuristic for header input (Common in construction sites)
+        const headerInput = document.querySelector('header input[type="text"], header input:not([type])');
+        if (headerInput && this.isValidSearchInput(headerInput)) {
+            console.log("✅ Found generic header input");
+            return { input: headerInput, selector: 'header_input_heuristic' };
+        }
+
         await this.telemetry.log('warn', "No input found with standard selectors, trying heuristic...");
         const input = this.findMostLikelySearchInput();
         return { input, selector: 'heuristic_best_guess' };
@@ -242,12 +249,20 @@ class AdaptiveSearchRunner {
             '.search-icon',
             '.icon-search',
             'svg[class*="search"]',
-            'svg[class*="lupa"]'
+            'svg[class*="lupa"]',
+            // Generic heuristic for icons
+            'header svg',
+            'header [role="button"]',
+            'header .material-icons',
+            'header .icon'
         ];
 
         for (const selector of candidates) {
             const elements = document.querySelectorAll(selector);
             for (const el of elements) {
+                // Ignore if too big (likely not an icon)
+                if (el.offsetWidth > 100 || el.offsetHeight > 100) continue;
+
                 const clickable = el.tagName === 'BUTTON' || el.tagName === 'A' ? el : el.closest('button, a, div[role="button"]');
 
                 if (clickable && clickable.offsetParent !== null) {
@@ -508,12 +523,17 @@ class AdaptiveSearchRunner {
                 window.location.href = `${origin}/search?q=${encoded}`;
                 return;
             }
-            if (domain.includes('joli')) {
-                // VTEX IO often supports direct path search which is cleaner
-                window.location.href = `${origin}/${encoded}`;
+
+            // Optimized VTEX Intelligent Search (Obramax, Telhanorte)
+            // Pattern: /term?_q=term&map=ft
+            if (domain.includes('obramax') || domain.includes('telhanorte')) {
+                window.location.href = `${origin}/${encoded}?_q=${encoded}&map=ft`;
                 return;
             }
-            if (domain.includes('telhanorte')) {
+
+            if (domain.includes('joli')) {
+                // Joli (VTEX IO) also often works with direct path, but let's test the map=ft pattern if needed later.
+                // For now keeping direct path as it was working or falling back to general.
                 window.location.href = `${origin}/${encoded}`;
                 return;
             }
@@ -571,8 +591,123 @@ class AdaptiveSearchRunner {
         }
     }
 
+    async checkIs404() {
+        const title = document.title.toLowerCase();
+        const h1 = document.querySelector('h1')?.innerText?.toLowerCase() || '';
+        const bodyText = document.body.innerText.substring(0, 500).toLowerCase();
+
+        const indicators = [
+            '404',
+            'not found',
+            'não encontrada',
+            'não encontramos',
+            'página não existe',
+            'oops',
+            'ops'
+        ];
+
+        if (indicators.some(i => title.includes(i) || h1.includes(i))) {
+            await this.telemetry.log('warn', "404/Not Found detected via Title/H1");
+            return true;
+        }
+
+        return false;
+    }
+
+    async tryVtexApiRecovery(query) {
+        try {
+            const url = `/api/io/_v/api/intelligent-search/product_search/${encodeURIComponent(query)}?page=0&count=50`;
+            const response = await fetch(url, {
+                headers: {
+                    'Accept': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest'
+                }
+            });
+            if (!response.ok) return null;
+            const data = await response.json();
+
+            if (data && data.products && data.products.length > 0) {
+                return data.products.map(p => {
+                    let highestPrice = 0;
+                    if (p.priceRange && p.priceRange.sellingPrice && p.priceRange.sellingPrice.highPrice !== undefined) {
+                        highestPrice = p.priceRange.sellingPrice.highPrice || p.priceRange.sellingPrice.lowPrice || 0;
+                    }
+
+                    let image = 'https://via.placeholder.com/150?text=No+Image';
+                    if (p.items && p.items[0] && p.items[0].images && p.items[0].images[0] && p.items[0].images[0].imageUrl) {
+                        image = p.items[0].images[0].imageUrl;
+                    }
+
+                    return {
+                        title: p.productName || 'Produto',
+                        price: highestPrice.toString(),
+                        currency: 'BRL',
+                        image: image,
+                        url: p.link ? `${window.location.origin}${p.link}` : window.location.href,
+                        source: 'vtex-api-rescue'
+                    };
+                });
+            }
+        } catch (e) {
+            console.warn("VTEX API Rescue fetch failed:", e);
+        }
+        return null;
+    }
+
     async performSearch(query) {
         const TIMEOUT_MS = 30000;
+
+        // --- 404 RESCUE CHECK ---
+        const is404 = await this.checkIs404();
+        const currentStrategy = sessionStorage.getItem('antigravity_retry_strategy') || 'DEFAULT';
+
+        if (is404) {
+            console.log(`🚑 404 Detected. Current Strategy: ${currentStrategy}. Initiating Rescue...`);
+
+            if (currentStrategy === 'DEFAULT') {
+                // 1. Local Search Bar
+                const searchResult = await this.findSearchInput();
+                if (searchResult && searchResult.input) {
+                    console.log("✅ Found search bar on 404 page. Recovering locally.");
+                    // Proceed with standard DOM flow...
+                } else {
+                    // 2. Try API Directly (Silent Recovery)
+                    console.log("⚡ Attempting VTEX Intelligent Search API recovery...");
+                    const apiData = await this.tryVtexApiRecovery(query);
+                    if (apiData && apiData.length > 0) {
+                        console.log(`✅ Recovered via API! Found ${apiData.length} products.`);
+                        chrome.runtime.sendMessage({
+                            type: "SEARCH_RESULTS",
+                            url: window.location.href,
+                            results: apiData
+                        });
+                        chrome.runtime.sendMessage({ type: "SEARCH_COMPLETE", url: window.location.href });
+                        sessionStorage.removeItem('antigravity_retry_strategy');
+                        return; // Halt standard DOM search flow
+                    }
+
+                    console.warn("❌ API recovery failed. Redirecting using VTEX URL Pattern.");
+                    // 3. VTEX URL Pattern Fallback
+                    sessionStorage.setItem('antigravity_retry_query', query);
+                    sessionStorage.setItem('antigravity_retry_strategy', 'VTEX_URL');
+                    window.location.href = `${window.location.origin}/${encodeURIComponent(query)}?_q=${encodeURIComponent(query)}&map=ft`;
+                    return;
+                }
+            } else if (currentStrategy === 'VTEX_URL') {
+                console.warn("❌ VTEX URL pattern resulted in 404. Redirecting to Home.");
+                // 4. Home Page Fallback
+                sessionStorage.setItem('antigravity_retry_query', query);
+                sessionStorage.setItem('antigravity_retry_strategy', 'HOME_RETRY');
+                window.location.href = window.location.origin;
+                return;
+            } else if (currentStrategy === 'HOME_RETRY') {
+                console.error("❌ All 404 rescue strategies exhausted.");
+                sessionStorage.removeItem('antigravity_retry_strategy');
+            }
+        } else {
+            // Not a 404, we made it to a valid page.
+            sessionStorage.removeItem('antigravity_retry_strategy');
+        }
 
         const searchPromise = async () => {
             try {
@@ -654,6 +789,19 @@ class AdaptiveSearchRunner {
 }
 
 const searchRunner = new AdaptiveSearchRunner();
+
+// --- INITIALIZATION / RETRY LOGIC ---
+(async function init() {
+    const retryQuery = sessionStorage.getItem('antigravity_retry_query');
+    if (retryQuery) {
+        console.log("🔄 Found pending retry query:", retryQuery);
+        sessionStorage.removeItem('antigravity_retry_query');
+
+        // Short delay to ensure page is interactive
+        await new Promise(r => setTimeout(r, 1500));
+        searchRunner.performSearch(retryQuery);
+    }
+})();
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === "PERFORM_SEARCH") {
