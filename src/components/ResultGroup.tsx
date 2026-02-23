@@ -64,7 +64,6 @@ export const ResultGroup: React.FC<ResultGroupProps> = ({ domain, products }) =>
 
             <div className="products-grid">
                 {products.map((p, i) => (
-                    // @ts-ignore
                     <ProductCard key={i} product={p} />
                 ))}
             </div>

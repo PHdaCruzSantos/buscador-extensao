@@ -21,9 +21,10 @@ interface ResultsViewProps {
     onBack: () => void;
     query: string;
     statuses: Record<string, 'searching' | 'completed' | 'error'>;
+    isSearching: boolean;
 }
 
-export function ResultsView({ results, onBack, query, statuses }: ResultsViewProps) {
+export function ResultsView({ results, onBack, query, statuses, isSearching }: ResultsViewProps) {
     const hasResults = Object.keys(results).length > 0;
     const totalResults = Object.values(results).reduce((acc, curr) => acc + curr.length, 0);
     const [isExporting, setIsExporting] = useState(false);
@@ -31,27 +32,41 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
     const exportToCSV = () => {
         try {
             const BOM = '\uFEFF';
-            const headers = ["Data", "Produto", "Preço", "Loja", "Link"];
+            const headers = ["Data", "Loja", "Produto", "Preço", "Link do Produto", "Link da Imagem"];
             const rows = [headers];
             const dateStr = new Date().toLocaleString('pt-BR');
 
-            Object.values(results).flat().forEach(p => {
-                // Determine price string
-                let priceStr = p.price.toString();
-                if (typeof p.price === 'number') {
-                    priceStr = p.price.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-                }
+            Object.entries(results).forEach(([domain, prods]) => {
+                // Formatting store name
+                const cleanDomain = domain.replace('www.', '');
+                const storeName = cleanDomain.charAt(0).toUpperCase() + cleanDomain.slice(1);
 
-                // Clean title
-                const cleanTitle = p.title.replace(/"/g, '""').trim();
+                prods.forEach(p => {
+                    // Determine price string
+                    let priceStr = p.price.toString();
+                    if (typeof p.price === 'number') {
+                        priceStr = p.price.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+                    }
 
-                rows.push([
-                    `"${dateStr}"`,
-                    `"${cleanTitle}"`,
-                    `"${priceStr}"`,
-                    `"${p.source || (p.url ? new URL(p.url).hostname : 'N/A')}"`,
-                    `"${p.url}"`
-                ]);
+                    const cleanTitle = p.title.replace(/"/g, '""').trim();
+
+                    // Spreadsheets formula for image: =IMAGE("url")
+                    // Excel requires string arguments to be wrapped in double quotes in formulas.
+                    // E.g. '=IMAGE("https://example.com/img.jpg")'
+                    // In a CSV file, if the cell contains quotes, the entire CSV field should be wrapped in quotes
+                    // and any internal quotes should be doubled: ""
+                    // Resulting CSV cell: "=IMAGE(""https://example.com/img.jpg"")"
+                    const imageFormula = `"=IMAGE(""${p.image}"")"`;
+
+                    rows.push([
+                        `"${dateStr}"`,
+                        `"${storeName}"`, // Use grouping domain, not scraping strategy
+                        `"${cleanTitle}"`,
+                        `"${priceStr}"`,
+                        `"${p.url}"`,
+                        imageFormula
+                    ]);
+                });
             });
 
             const csvContent = BOM + rows.map(e => e.join(";")).join("\r\n");
@@ -112,7 +127,7 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
                 try {
                     const dataURL = canvas.toDataURL('image/jpeg', 0.7); // Compress JPEG
                     resolve(dataURL);
-                } catch (e) {
+                } catch {
                     resolve(null);
                 }
             };
@@ -128,13 +143,12 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
         setIsExporting(true);
 
         try {
-            // @ts-ignore
             const doc = new jsPDF();
             const pageWidth = doc.internal.pageSize.width;
 
             // --- HEADER ---
             doc.setFillColor(37, 99, 235); // Blue header background
-            doc.rect(0, 0, pageWidth, 40, 'F');
+            doc.rect(0, 0, pageWidth, 35, 'F');
 
             doc.setTextColor(255, 255, 255);
             doc.setFontSize(22);
@@ -153,28 +167,31 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
             doc.text(`Data: ${dateStr}`, 14, 55);
             doc.text(`Total de resultados: ${totalResults}`, 14, 60);
 
-            let finalY = 65;
-
-            // --- CONTENT ---
+            let finalY = 75;
             const domains = Object.entries(results);
 
             for (const [domain, prods] of domains) {
-                // Check page break for domain header
                 if (finalY > 250) {
                     doc.addPage();
                     finalY = 20;
                 }
 
-                // Domain Header
+
+                doc.setFillColor(71, 85, 105); // Slate-600 background for domain header
+                doc.rect(5, finalY - 6, pageWidth - 10, 12, 'F');
+
                 doc.setFontSize(14);
-                doc.setTextColor(30, 41, 59); // Dark slate
+                doc.setTextColor(255, 255, 255); // White text
                 doc.setFont('helvetica', 'bold');
-                doc.text(domain.replace('www.', ''), 14, finalY);
-                finalY += 8;
+
+                // Capitalize first letter of domain nicely
+                const rawDomain = domain.replace('www.', '');
+                const cleanDomain = rawDomain.charAt(0).toUpperCase() + rawDomain.slice(1);
+
+                doc.text(cleanDomain, 9, finalY + 2);
+                finalY += 10; // Extra padding between header and first table row
 
                 // Process Rows
-
-                // Process images in batch for this domain (limit concurrency if needed, but parallel is faster)
                 const processedProds = await Promise.all(prods.map(async (p) => {
                     const base64 = await convertImageToBase64(p.image);
                     let priceStr = p.price.toString();
@@ -200,9 +217,9 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
                     'Acessar'
                 ]);
 
-                // @ts-ignore
                 autoTable(doc, {
                     startY: finalY,
+                    margin: { left: 5, right: 5 },
                     head: [['Imagem', 'Produto', 'Preço', 'Link']],
                     body: bodyData,
                     theme: 'grid',
@@ -211,44 +228,68 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
                         textColor: [71, 85, 105],
                         fontStyle: 'bold',
                         lineWidth: 0.1,
-                        lineColor: [203, 213, 225]
+                        lineColor: [203, 213, 225],
+                        halign: 'center' // Align headers to center generally
                     },
                     bodyStyles: {
                         textColor: [51, 65, 85],
-                        fontSize: 9,
-                        minCellHeight: 18,
+                        fontSize: 10,
+                        minCellHeight: 35,
                         valign: 'middle'
                     },
                     alternateRowStyles: {
-                        fillColor: [250, 250, 255]
+                        fillColor: [250, 250, 252]     // Very subtle stripe
                     },
                     columnStyles: {
-                        0: { cellWidth: 18 },
-                        1: { cellWidth: 'auto' },
-                        2: { cellWidth: 30, halign: 'right', fontStyle: 'bold' },
-                        3: { cellWidth: 25, textColor: [37, 99, 235] }
+                        0: { cellWidth: 25, halign: 'center' }, // Image column wider
+                        1: { cellWidth: 'auto', halign: 'left' },   // Title
+                        2: { cellWidth: 35, halign: 'center', fontStyle: 'bold', textColor: [15, 23, 42] }, // Price
+                        3: { cellWidth: 30, halign: 'center', textColor: [255, 255, 255], fontStyle: 'bold' } // Link gets custom button look later
                     },
                     didDrawCell: (data) => {
                         if (data.section === 'body') {
                             const rowIdx = data.row.index;
                             const prod = processedProds[rowIdx];
 
-                            // Draw Image
+                            if (!prod) return; // Fix for undefined rows in some autoTable versions
+
+                            // Draw Image (Centered and larger)
                             if (data.column.index === 0 && prod.image) {
                                 try {
-                                    doc.addImage(prod.image, 'JPEG', data.cell.x + 2, data.cell.y + 2, 14, 14);
-                                } catch (e) {
+                                    // Calculate center
+                                    const imgWidth = 20;
+                                    const imgHeight = 20;
+                                    const xOffset = data.cell.x + (data.cell.width - imgWidth) / 2;
+                                    const yOffset = data.cell.y + (data.cell.height - imgHeight) / 2;
+                                    doc.addImage(prod.image, 'JPEG', xOffset, yOffset, imgWidth, imgHeight);
+                                } catch {
                                     // ignore image error
                                 }
                             }
 
-                            // Link
+                            // Draw Link as a "Button"
                             if (data.column.index === 3) {
-                                doc.link(data.cell.x, data.cell.y, data.cell.width, data.cell.height, { url: prod.link });
+                                const btnWidth = 22;
+                                const btnHeight = 8;
+                                const xOffset = data.cell.x + (data.cell.width - btnWidth) / 2;
+                                const yOffset = data.cell.y + (data.cell.height - btnHeight) / 2;
+
+                                // Button Background
+                                doc.setFillColor(37, 99, 235); // Blue-600
+                                doc.roundedRect(xOffset, yOffset, btnWidth, btnHeight, 1.5, 1.5, 'F');
+
+                                // Text over button
+                                doc.setTextColor(255, 255, 255);
+                                doc.setFontSize(9);
+                                const textWidth = doc.getTextWidth("Acessar");
+                                doc.text("Acessar", xOffset + (btnWidth - textWidth) / 2, yOffset + 5.5);
+
+                                // Make it clickable
+                                doc.link(xOffset, yOffset, btnWidth, btnHeight, { url: prod.link });
                             }
                         }
                     },
-                    didDrawPage: (_data) => {
+                    didDrawPage: () => {
                         // Footer
                         const pageCount = doc.getNumberOfPages();
                         doc.setFontSize(8);
@@ -261,7 +302,7 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
                     }
                 });
 
-                // @ts-ignore
+                // @ts-expect-error autoTable plugin types are missing this property but it exists at runtime
                 finalY = doc.lastAutoTable.finalY + 15;
             }
 
@@ -324,22 +365,28 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
                     <button
                         onClick={onBack}
                         className="hover-scale"
-                        title="Voltar para busca"
+                        title={isSearching ? "Aguarde a busca terminar" : "Voltar para busca"}
+                        disabled={isSearching}
                         style={{
                             background: 'transparent',
                             border: 'none',
-                            cursor: 'pointer',
-                            color: 'var(--color-text)',
+                            cursor: isSearching ? 'not-allowed' : 'pointer',
+                            color: isSearching ? 'var(--color-text-secondary)' : 'var(--color-text)',
+                            opacity: isSearching ? 0.5 : 1,
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                             padding: '8px',
                             borderRadius: '50%',
-                            transition: 'background 0.2s',
+                            transition: 'all 0.2s',
                             marginRight: '4px'
                         }}
-                        onMouseEnter={(e) => e.currentTarget.style.background = 'var(--color-bg-elevated)'}
-                        onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+                        onMouseEnter={(e) => {
+                            if (!isSearching) e.currentTarget.style.background = 'var(--color-bg-elevated)';
+                        }}
+                        onMouseLeave={(e) => {
+                            if (!isSearching) e.currentTarget.style.background = 'transparent';
+                        }}
                     >
                         <ArrowBackIcon />
                     </button>
@@ -425,7 +472,7 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: "space-evenly",
-                    gap: '12px',
+                    gap: '16px',
                     height: '100%'
                 }}>
                     <span style={{
@@ -436,92 +483,109 @@ export function ResultsView({ results, onBack, query, statuses }: ResultsViewPro
                         WebkitBackgroundClip: 'text',
                         WebkitTextFillColor: 'var(--color-primary-dark)',
                         backgroundClip: 'text',
-                        color: 'var(--color-primary-lighter)',
                         letterSpacing: '0.05em',
-                        display: 'inline-block',
-                        paddingTop: '2px'
+                        // display: 'none' // Hidden conceptually, but keeping the block structure if the user wanted a title. The user added "CSV:" and "PDF:" anyway.
                     }}>
                         Exportar Dados
                     </span>
-                    {hasResults && (
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                            {hasResults && (
-                                <div style={{ display: 'flex', gap: '8px' }}>
-                                    <button
-                                        onClick={exportToCSV}
-                                        title="Exportar CSV"
-                                        className="export-btn"
-                                        style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '6px',
-                                            padding: '6px 10px',
-                                            borderRadius: '8px',
-                                            border: '1px solid var(--color-border)',
-                                            background: 'rgba(255,255,255,0.05)',
-                                            color: 'var(--color-text)',
-                                            fontSize: '12px',
-                                            fontWeight: 500,
-                                            cursor: 'pointer',
-                                            transition: 'all 0.2s'
-                                        }}
-                                        onMouseEnter={(e) => {
-                                            e.currentTarget.style.borderColor = '#10b981';
-                                            e.currentTarget.style.color = '#10b981';
-                                            e.currentTarget.style.background = 'rgba(16, 185, 129, 0.1)';
-                                        }}
-                                        onMouseLeave={(e) => {
-                                            e.currentTarget.style.borderColor = 'var(--color-border)';
-                                            e.currentTarget.style.color = 'var(--color-text)';
-                                            e.currentTarget.style.background = 'rgba(255,255,255,0.05)';
-                                        }}
-                                    >
-                                        <TableViewIcon sx={{ fontSize: 18 }} />
-                                        <span className="btn-label">CSV</span>
-                                    </button>
 
-                                    <button
-                                        onClick={exportToPDF}
-                                        disabled={isExporting}
-                                        title="Exportar PDF"
-                                        className="export-btn"
-                                        style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: '6px',
-                                            padding: '6px 10px',
-                                            borderRadius: '8px',
-                                            border: '1px solid var(--color-border)',
-                                            background: 'rgba(255,255,255,0.05)',
-                                            color: 'var(--color-text)',
-                                            fontSize: '12px',
-                                            fontWeight: 500,
-                                            cursor: isExporting ? 'wait' : 'pointer',
-                                            opacity: isExporting ? 0.7 : 1,
-                                            transition: 'all 0.2s'
-                                        }}
-                                        onMouseEnter={(e) => {
-                                            if (isExporting) return;
-                                            e.currentTarget.style.borderColor = '#ef4444';
-                                            e.currentTarget.style.color = '#ef4444';
-                                            e.currentTarget.style.background = 'rgba(239, 68, 68, 0.1)';
-                                        }}
-                                        onMouseLeave={(e) => {
-                                            if (isExporting) return;
-                                            e.currentTarget.style.borderColor = 'var(--color-border)';
-                                            e.currentTarget.style.color = 'var(--color-text)';
-                                            e.currentTarget.style.background = 'rgba(255,255,255,0.05)';
-                                        }}
-                                    >
-                                        {isExporting ? (
-                                            <div className="spinner" style={{ width: 14, height: 14, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
-                                        ) : (
-                                            <PictureAsPdfIcon sx={{ fontSize: 18 }} />
-                                        )}
-                                        <span className="btn-label">PDF</span>
-                                    </button>
-                                </div>
-                            )}
+                    {hasResults && (
+                        <div style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
+                            {/* CSV Button Block */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <span style={{
+                                    fontSize: '13px',
+                                    fontWeight: 700,
+                                    color: '#10b981',
+                                    letterSpacing: '0.05em',
+                                }}>
+                                    CSV:
+                                </span>
+                                <button
+                                    onClick={exportToCSV}
+                                    title="Exportar CSV"
+                                    className="export-btn"
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '6px',
+                                        padding: '6px 10px',
+                                        borderRadius: '8px',
+                                        border: '1px solid var(--color-border)',
+                                        background: 'rgba(255,255,255,0.05)',
+                                        color: 'var(--color-text)',
+                                        fontSize: '12px',
+                                        fontWeight: 500,
+                                        cursor: 'pointer',
+                                        transition: 'all 0.2s'
+                                    }}
+                                    onMouseEnter={(e) => {
+                                        e.currentTarget.style.borderColor = '#10b981';
+                                        e.currentTarget.style.color = '#10b981';
+                                        e.currentTarget.style.background = 'rgba(16, 185, 129, 0.1)';
+                                    }}
+                                    onMouseLeave={(e) => {
+                                        e.currentTarget.style.borderColor = 'var(--color-border)';
+                                        e.currentTarget.style.color = 'var(--color-text)';
+                                        e.currentTarget.style.background = 'rgba(255,255,255,0.05)';
+                                    }}
+                                >
+                                    <TableViewIcon sx={{ fontSize: 18 }} />
+                                    <span className="btn-label">Planilha</span>
+                                </button>
+                            </div>
+
+                            {/* PDF Button Block */}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                <span style={{
+                                    fontSize: '13px',
+                                    fontWeight: 700,
+                                    color: '#ef4444',
+                                    letterSpacing: '0.05em',
+                                }}>
+                                    PDF:
+                                </span>
+                                <button
+                                    onClick={exportToPDF}
+                                    disabled={isExporting}
+                                    title="Exportar PDF"
+                                    className="export-btn"
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '6px',
+                                        padding: '6px 10px',
+                                        borderRadius: '8px',
+                                        border: '1px solid var(--color-border)',
+                                        background: 'rgba(255,255,255,0.05)',
+                                        color: 'var(--color-text)',
+                                        fontSize: '12px',
+                                        fontWeight: 500,
+                                        cursor: isExporting ? 'wait' : 'pointer',
+                                        opacity: isExporting ? 0.7 : 1,
+                                        transition: 'all 0.2s'
+                                    }}
+                                    onMouseEnter={(e) => {
+                                        if (isExporting) return;
+                                        e.currentTarget.style.borderColor = '#ef4444';
+                                        e.currentTarget.style.color = '#ef4444';
+                                        e.currentTarget.style.background = 'rgba(239, 68, 68, 0.1)';
+                                    }}
+                                    onMouseLeave={(e) => {
+                                        if (isExporting) return;
+                                        e.currentTarget.style.borderColor = 'var(--color-border)';
+                                        e.currentTarget.style.color = 'var(--color-text)';
+                                        e.currentTarget.style.background = 'rgba(255,255,255,0.05)';
+                                    }}
+                                >
+                                    {isExporting ? (
+                                        <div className="spinner" style={{ width: 14, height: 14, border: '2px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+                                    ) : (
+                                        <PictureAsPdfIcon sx={{ fontSize: 18 }} />
+                                    )}
+                                    <span className="btn-label">Relatório</span>
+                                </button>
+                            </div>
                         </div>
                     )}
                 </div>

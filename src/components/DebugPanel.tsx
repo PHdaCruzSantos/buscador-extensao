@@ -25,10 +25,10 @@ export function DebugPanel({ results, statuses }: DebugPanelProps) {
             if (data.errorLogs) setErrorLogs(data.errorLogs as Record<string, string>);
         });
 
-        const listener = (changes: any, area: string) => {
+        const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
             if (area === 'local') {
-                if (changes.debugMode) setDebugMode(changes.debugMode.newValue);
-                if (changes.errorLogs) setErrorLogs(changes.errorLogs.newValue || {});
+                if (changes.debugMode) setDebugMode(changes.debugMode.newValue as boolean);
+                if (changes.errorLogs) setErrorLogs((changes.errorLogs.newValue as Record<string, string>) || {});
             }
         };
         chrome.storage.onChanged.addListener(listener);
@@ -105,11 +105,11 @@ export function DebugPanel({ results, statuses }: DebugPanelProps) {
                 </button>
             </div>
 
-             <div style={{ marginBottom: '16px', padding: '8px', background: '#334155', borderRadius: '4px' }}>
+            <div style={{ marginBottom: '16px', padding: '8px', background: '#334155', borderRadius: '4px' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', userSelect: 'none' }}>
-                    <input 
-                        type="checkbox" 
-                        checked={debugMode} 
+                    <input
+                        type="checkbox"
+                        checked={debugMode}
                         onChange={toggleDebug}
                         style={{ cursor: 'pointer' }}
                     />
@@ -129,9 +129,9 @@ export function DebugPanel({ results, statuses }: DebugPanelProps) {
                         <div key={domain} style={{ marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <span>{status === 'searching' ? '🔄' : status === 'completed' ? '✅' : '❌'}</span>
                             <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{domain}</span>
-                            <span style={{ 
-                                padding: '2px 6px', 
-                                borderRadius: '4px', 
+                            <span style={{
+                                padding: '2px 6px',
+                                borderRadius: '4px',
                                 fontSize: '10px',
                                 background: status === 'searching' ? '#1e40af' : status === 'completed' ? '#15803d' : '#991b1b'
                             }}>
@@ -142,7 +142,7 @@ export function DebugPanel({ results, statuses }: DebugPanelProps) {
                 </div>
             </div>
 
-             {Object.keys(errorLogs).length > 0 && (
+            {Object.keys(errorLogs).length > 0 && (
                 <div style={{ marginBottom: '16px' }}>
                     <h4 style={{ margin: '0 0 8px 0', color: '#ef4444' }}>❌ Erros Recentes</h4>
                     <div style={{ background: '#450a0a', padding: '8px', borderRadius: '4px', maxHeight: '150px', overflow: 'auto' }}>
@@ -206,7 +206,7 @@ export function DebugPanel({ results, statuses }: DebugPanelProps) {
                     >
                         📋 Log no Console
                     </button>
-                    
+
                     <button
                         onClick={() => {
                             chrome.storage.local.get(['telemetryLogs'], (data) => {

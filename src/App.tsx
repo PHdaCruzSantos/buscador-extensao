@@ -1,7 +1,6 @@
 import { useEffect, useState, useMemo } from "react";
 import { HomeView } from "./components/HomeView";
 import { ResultsView } from "./components/ResultsView";
-import { DebugPanel } from "./components/DebugPanel";
 
 type Site = {
     url: string;
@@ -35,51 +34,41 @@ export default function App() {
     const [view, setView] = useState<'home' | 'results'>('home');
     const [statuses, setStatuses] = useState<Record<string, 'searching' | 'completed' | 'error'>>({});
     const [isSearching, setIsSearching] = useState(false); // Track if a search is actively running
+    const [activeSearchQuery, setActiveSearchQuery] = useState(""); // Track the query that is currently running
 
     useEffect(() => {
-        // Sync storage for small settings
         chrome.storage.sync.get(["query", "sites", "limit"], (items) => {
             const data = items as { query?: string; sites?: Site[]; limit?: number };
             if (data.query) setQuery(data.query);
             if (data.limit) setLimit(data.limit);
             if (data.sites) setSites(data.sites);
             else {
-                setSites([
-                    { url: "https://www.mercadolivre.com.br", enabled: true },
-                    { url: "https://shopee.com.br", enabled: true },
-                    { url: "https://www.kabum.com.br", enabled: true },
-                    { url: "https://www.magazineluiza.com.br", enabled: true },
-                    { url: "https://www.amazon.com.br", enabled: true }
-                ]);
+                setSites([]);
             }
         });
 
         // Local storage for heavy data (results, history)
-        chrome.storage.local.get(['searchResults', 'isSearching', 'searchStatuses', 'searchHistory'], (items) => {
+        chrome.storage.local.get(['searchResults', 'isSearching', 'searchStatuses', 'searchHistory', 'activeSearchQuery'], (items) => {
             const data = items as {
                 searchResults?: Product[];
                 isSearching?: boolean;
                 searchStatuses?: Record<string, 'searching' | 'completed' | 'error'>;
                 searchHistory?: SearchHistoryItem[];
+                activeSearchQuery?: string;
             };
 
             if (data.searchResults) setResults(data.searchResults);
             if (data.searchStatuses) setStatuses(data.searchStatuses);
             if (data.isSearching) setIsSearching(data.isSearching);
             if (data.searchHistory) setSearchHistory(data.searchHistory);
-
-            // if ((data.searchResults && data.searchResults.length > 0) || data.isSearching) {
-            //     setView('results');
-            // }
+            if (data.activeSearchQuery) setActiveSearchQuery(data.activeSearchQuery);
         });
 
-        // Listen for updates
-        const listener = (changes: any, area: string) => {
+        const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
             if (area === 'local') {
-                if (changes.searchResults) setResults(changes.searchResults.newValue || []);
-                if (changes.searchStatuses) setStatuses(changes.searchStatuses.newValue || {});
-                // Important: We don't want to auto-update view just on history change to avoid flashes
-                if (changes.searchHistory) setSearchHistory(changes.searchHistory.newValue || []);
+                if (changes.searchResults) setResults((changes.searchResults.newValue as Product[]) || []);
+                if (changes.searchStatuses) setStatuses((changes.searchStatuses.newValue as Record<string, 'searching' | 'completed' | 'error'>) || {});
+                if (changes.searchHistory) setSearchHistory((changes.searchHistory.newValue as SearchHistoryItem[]) || []);
             }
         };
         chrome.storage.onChanged.addListener(listener);
@@ -90,24 +79,20 @@ export default function App() {
         chrome.storage.sync.set({ query, sites, limit });
     }, [query, sites, limit]);
 
-    // Auto-save history when search completes
     useEffect(() => {
-        // Check if we are in results view, have results, and ALL statuses are final (completed or error)
         const allFinished = Object.values(statuses).length > 0 && Object.values(statuses).every(s => s !== 'searching');
 
         if (allFinished && results.length > 0 && isSearching) {
-            // It was a live search that just finished
+            const finalQueryToSave = activeSearchQuery || query;
             const newItem: SearchHistoryItem = {
                 id: Date.now().toString(),
-                query: query,
+                query: finalQueryToSave,
                 date: Date.now(),
                 results: results,
                 sites: sites.filter(s => s.enabled)
             };
-
             setSearchHistory(prev => {
-                // Remove duplicate queries (keep newest)
-                const filtered = prev.filter(item => item.query.toLowerCase() !== query.toLowerCase());
+                const filtered = prev.filter(item => item.query.toLowerCase() !== finalQueryToSave.toLowerCase());
                 const updated = [newItem, ...filtered].slice(0, 10);
                 chrome.storage.local.set({ searchHistory: updated });
                 return updated;
@@ -116,6 +101,7 @@ export default function App() {
             setIsSearching(false); // Reset searching flag
             chrome.storage.local.set({ isSearching: false });
         }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [statuses, results]); // Depend on statuses to detect completion
 
     function handleSearch(term?: string) {
@@ -124,7 +110,8 @@ export default function App() {
 
         setResults([]);
         setIsSearching(true);
-        chrome.storage.local.set({ isSearching: true });
+        setActiveSearchQuery(q); // Lock the query for history saving
+        chrome.storage.local.set({ isSearching: true, activeSearchQuery: q });
 
         const initialStatuses: Record<string, 'searching'> = {};
         sites.filter(s => s.enabled).forEach(s => {
@@ -172,15 +159,12 @@ export default function App() {
     const groupedResults = useMemo(() => {
         const groups: Record<string, Product[]> = {};
 
-        // Validar e agrupar produtos
         results.forEach(p => {
-            // Validação básica
             if (!p || typeof p !== 'object') {
                 console.warn('Invalid product:', p);
                 return;
             }
 
-            // Se não tiver URL, usar source como fallback
             if (!p.url || typeof p.url !== 'string') {
                 const fallbackDomain = p.source || 'Desconhecido';
                 if (!groups[fallbackDomain]) groups[fallbackDomain] = [];
@@ -197,14 +181,12 @@ export default function App() {
                 groups[domain].push(p);
             } catch (e) {
                 console.warn('Invalid URL in product:', p.url, e);
-                // Usar source ou "Outros" como fallback
                 const fallbackDomain = p.source || 'Outros';
                 if (!groups[fallbackDomain]) groups[fallbackDomain] = [];
                 groups[fallbackDomain].push(p);
             }
         });
 
-        // Limitar produtos por domínio conforme configuração
         Object.keys(groups).forEach(key => {
             groups[key] = groups[key].slice(0, limit);
         });
@@ -236,9 +218,11 @@ export default function App() {
                         onBack={() => setView('home')}
                         query={query}
                         statuses={statuses}
+                        isSearching={isSearching}
                     />
-                    {/* Painel de Debug - só aparece na ResultsView */}
+                    {/* Painel de Debug - só aparece na ResultsView
                     <DebugPanel results={results} statuses={statuses} />
+                    */}
                 </>
             )}
         </div>
