@@ -1,73 +1,47 @@
-# React + TypeScript + Vite
+# MP Buscador
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Uma extensão de navegador poderosa que pesquisa produtos em múltiplos sites de e-commerce simultaneamente, retornando preços e dados consolidados para facilitar a comparação e a tomada de decisão. 
 
-Currently, two official plugins are available:
+![MP Buscador Preview](image.png)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## O Projeto
 
-## React Compiler
+O **MP Buscador** foi criado para otimizar o fluxo de busca de preços em diferentes marketplaces e fontes. Integrado ao **Side Panel** (Painel Lateral) do seu navegador, ele permite que você faça pesquisas globais comparativas sem precisar sair da aba atual ou abrir dezenas de guias. 
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Você pode gerenciar em quais sites habilitados deseja realizar a pesquisa. A extensão faz o trabalho pesado operando em background via rotinas de Web Scraping cliente-side para agregar e organizar os resultados num único dashboard local.
 
-## Expanding the ESLint configuration
+Também há suporte nativo para salvar o histórico de pesquisas recentes e gerar relatórios em **PDF**.
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+<div style="display: flex; gap: 10px;">
+  <img src="image-1.png" alt="MP Buscador Results" width="49%" />
+  <img src="image-2.png" alt="MP Buscador History" width="49%" />
+</div>
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+## Arquitetura e Desafios (Technical View)
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+1. **Service Workers e Assincronicidade (Manifest V3)**
+   A aplicação é orientada a eventos. O Front-end interage com o background (`background.js`) disparando intenções de busca via Mensageria do navegador. O worker coordena as requisições em paralelo e notifica a interface gráfica reativamente perante o status de cada scrap.
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+2. **Gerenciamento de Estado Avançado e Persistência**
+   Utilizando intensivamente a API nativa (`chrome.storage.local` e `chrome.storage.sync`), a extensão hidrata configurações de busca, sites favoritos e cache dos resultados de pesquisas em memória não-volátil para garantir transições com a filosofia Zero-Loading.
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+3. **Geração de Relatórios no Cliente (PDF)**
+   Para facilitar a extração de inteligência de mercado ou a elaboração de documentações de orçamentos, o projeto incorpora as libs `jspdf` e `jspdf-autotable`. A criação do documento em PDF é gerada unicamente no hardware local, com privacidade e sem envio dos dados a servidores de terceiros.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+4. **Design System Escalável (Material UI)**
+   Construído do zero usando os componentes do **MUI (Material UI)** e o motor de injeção de CSS-in-JS (Emotion), obtendo como resultado um Design consistente, robusto, adaptável a temas variados e com alta legibilidade.
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+## Stack Tecnológica
+
+- **Front-end UI**: React.js 19
+- **Linguagem**: TypeScript (Interfaces e Genéricos rigorosos)
+- **Design Framework**: Material UI (MUI) + Emotion (+ ícones fluentes)
+- **Documentação Local**: jsPDF & AutoTable
+- **Tooling**: Vite.js (Fast builds e dev sever OOTB)
+- **Core APIs**: Chrome Extension API (`chrome.sidePanel`, `chrome.storage`, `chrome.runtime`)
+
+
+## Licença e Direitos Autorais
+
+**[Aviso de Copyright]**
+Este projeto é provido como código fechado (Closed Source), disponibilizado publicamente no repositório **apenas** para efeitos demonstrativos e de avaliação em portfólio. O código-fonte não pode ser copiado, clonado, reutilizado, modificado ou comercializado para propósitos pessoais ou comerciais. Todos os direitos reservados. Leia mais em [LICENSE](LICENSE).
